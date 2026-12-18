@@ -307,7 +307,7 @@ def history(fid, n=HIST_N):
     except Exception:
         items = []
     items = items[: n + 2]
-    with ThreadPoolExecutor(6) as ex:
+    with ThreadPoolExecutor(4) as ex:
         rows = [r for r in ex.map(lambda it: _one_fight(fid, it), items) if r]
     rows.sort(key=lambda r: r["date"], reverse=True)
     rows = rows[:n]

@@ -19,6 +19,16 @@ def _lock(key):
     with _locks_guard:
         return _locks[key]
 
+
+def _trim(cache, max_items=60, max_age=3600):
+    """Mantém o cache pequeno: remove itens velhos e limita a quantidade."""
+    now = time.time()
+    for k in [k for k, v in cache.items() if now - v[0] > max_age]:
+        cache.pop(k, None)
+    if len(cache) > max_items:
+        for k in sorted(cache, key=lambda k: cache[k][0])[: len(cache) - max_items]:
+            cache.pop(k, None)
+
 _screener_cache = {}
 
 app = FastAPI(title="FutStats")
@@ -89,7 +99,7 @@ def _analyze(f, venue=0):
         k = HISTORY_N * 2 if venue else HISTORY_N
         H = summarize(E.team_history(f["home_id"], f["league_id"], k), f["home_id"], "home" if venue else None, HISTORY_N)
         A = summarize(E.team_history(f["away_id"], f["league_id"], k), f["away_id"], "away" if venue else None, HISTORY_N)
-        _an_cache[ck] = (time.time(), (H, A))
+        _an_cache[ck] = (time.time(), (H, A)); _trim(_an_cache, 80)
         return H, A
 
 
@@ -122,7 +132,7 @@ def screener(d: str | None = None, venue: int = 0, leagues: str | None = None):
     if c and time.time() - c[0] < 900:
         return c[1]
     rows = [r for r in E.fixtures_by_date(d) if r["league_id"] in sel]
-    with ThreadPoolExecutor(6) as ex:
+    with ThreadPoolExecutor(3) as ex:
         res = list(ex.map(lambda f: _fixture_markets(f, venue), rows))
     out = dict(date=d, venue=bool(venue), leagues=sorted(sel), markets=all_markets(), fixtures=res)
     _screener_cache[ck] = (time.time(), out)
@@ -190,7 +200,7 @@ def nba_screener(d: str | None = None):
     if c and time.time() - c[0] < 900:
         return c[1]
     rows = N.games_by_date(d)
-    with ThreadPoolExecutor(4) as ex:
+    with ThreadPoolExecutor(2) as ex:
         res = list(ex.map(_nba_game_markets, rows))
     out = dict(date=d, markets=N.all_markets(), games=res)
     _nba_screener_cache[d] = (time.time(), out)
@@ -238,7 +248,7 @@ def best_football(d: str | None = None, leagues: str | None = None, venue: int =
     d = d or date.today().isoformat()
     sel = set(leagues.split(",")) if leagues else set(E.DEFAULT_LEAGUES)
     rows = [r for r in E.fixtures_by_date(d) if r["league_id"] in sel and r["status"] != "FT"]
-    with ThreadPoolExecutor(6) as ex:
+    with ThreadPoolExecutor(3) as ex:
         res = list(ex.map(lambda f: (f, _analyze(f, venue)), rows))
     teams, players = [], []
     for f, (H, A) in res:
@@ -292,7 +302,7 @@ def _nba_analyze(g, pre=False):
             hh, ah = fh.result(), fa.result()
         H = N.summarize_team(hh, g["home_id"], HISTORY_N, bool(pre))
         A = N.summarize_team(ah, g["away_id"], HISTORY_N, bool(pre))
-        _nba_an_cache[ck] = (time.time(), (H, A))
+        _nba_an_cache[ck] = (time.time(), (H, A)); _trim(_nba_an_cache, 40)
         return H, A
 
 
@@ -300,7 +310,7 @@ def _nba_analyze(g, pre=False):
 def best_nba(d: str | None = None):
     d = d or date.today().isoformat()
     games = [g for g in N.games_by_date(d) if g["status"] != "FT"]
-    with ThreadPoolExecutor(4) as ex:
+    with ThreadPoolExecutor(2) as ex:
         res = list(ex.map(lambda g: (g, _nba_analyze(g)), games))
     picks = []
     for g, (H, A) in res:
@@ -389,7 +399,7 @@ def _nfl_analyze_locked(g):
         hh, ah = fh.result(), fa.result()
     H = F.summarize_team(hh, g["home_id"], HISTORY_N)
     A = F.summarize_team(ah, g["away_id"], HISTORY_N)
-    _nfl_an_cache[g["id"]] = (time.time(), (H, A))
+    _nfl_an_cache[g["id"]] = (time.time(), (H, A)); _trim(_nfl_an_cache, 20)
     return H, A
 
 
@@ -508,7 +518,7 @@ def _ufc_fight(eid, fid):
         if c and time.time() - c[0] < 1800:
             return c[1]
         d = U.fight_detail(eid, fid)
-        _ufc_cache[fid] = (time.time(), d)
+        _ufc_cache[fid] = (time.time(), d); _trim(_ufc_cache, 30)
         return d
 
 
@@ -574,6 +584,7 @@ def ufc_best(eid: int):
 #  (quando alguém clica, a resposta já está pronta)
 # ======================================================================
 import threading  # noqa: E402
+import gc  # noqa: E402
 
 WARM_EVERY = int(os.environ.get("WARM_EVERY", "1200"))  # segundos
 WARM_PAUSE = float(os.environ.get("WARM_PAUSE", "1.5"))  # pausa entre jogos (deixa CPU pra quem clica)
@@ -600,14 +611,15 @@ def _warm_once():
                 jobs.append(("nfl", g))
     except Exception as e:
         print("warm nfl list:", e)
-    try:
-        nxt = [e for e in U.events() if e["status"] != "FT"][:1]
-        for e in nxt:
-            for f in U.event_card(e["id"])["fights"]:
-                if f["status"] != "FT":
-                    jobs.append(("ufc", (e["id"], f["id"])))
-    except Exception as e:
-        print("warm ufc list:", e)
+    if os.environ.get("WARM_UFC"):
+        try:
+            nxt = [e for e in U.events() if e["status"] != "FT"][:1]
+            for e in nxt:
+                for f in U.event_card(e["id"])["fights"]:
+                    if f["status"] != "FT":
+                        jobs.append(("ufc", (e["id"], f["id"])))
+        except Exception as e:
+            print("warm ufc list:", e)
     _warm_state.update(running=True, total=len(jobs), done=0)
     for kind, x in jobs:  # 1 por vez, com pausa: quem clica tem prioridade
         try:
@@ -622,6 +634,7 @@ def _warm_once():
         except Exception as e:
             print("warm", kind, x, e)
         _warm_state["done"] += 1
+        gc.collect()
         time.sleep(WARM_PAUSE)
     _warm_state.update(running=False, last=time.time())
     print(f"warm-up ok: {len(jobs)} jogos", flush=True)

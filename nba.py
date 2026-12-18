@@ -155,7 +155,7 @@ def team_games(team_id, n=10, include_pre=False):
     yr = _season_year()
     order = [(yr, 3), (yr, 2)] + ([(yr, 1)] if include_pre else []) + [(yr - 1, 3), (yr - 1, 2)]
     fin = {}
-    with ThreadPoolExecutor(5) as ex:
+    with ThreadPoolExecutor(3) as ex:
         for lst in ex.map(lambda a: _sched(team_id, *a), order):
             for r in lst:
                 if r["status"] == "FT" and r["home_pts"] is not None:
@@ -261,7 +261,7 @@ def game_odds(gid):
 
 def team_history(team_id, n=10, include_pre=False):
     rows = team_games(team_id, n, include_pre)
-    with ThreadPoolExecutor(6) as ex:
+    with ThreadPoolExecutor(4) as ex:
         list(ex.map(lambda r: fetch_box(r["id"]), rows))
     ids = [r["id"] for r in rows]
     if not ids:
@@ -411,7 +411,7 @@ def player_log(pid, n=10, include_pre=False):
 
 def team_players(team_id, n=10, include_pre=False):
     ros = roster(team_id)
-    with ThreadPoolExecutor(10) as ex:
+    with ThreadPoolExecutor(4) as ex:
         logs = list(ex.map(lambda a: player_log(a["id"], n, include_pre), ros))
     players = []
     cur = str(_season_year() - 1)  # "2026" em "2026-27"

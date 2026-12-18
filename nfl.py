@@ -254,7 +254,7 @@ def game_odds(gid):
 
 def team_history(team_id, n=10):
     rows = team_games(team_id, n)
-    with ThreadPoolExecutor(5) as ex:
+    with ThreadPoolExecutor(3) as ex:
         list(ex.map(lambda r: fetch_box(r["id"]), rows))
     ids = [r["id"] for r in rows]
     if not ids:
@@ -412,7 +412,7 @@ def team_players(team_id, hist_rows, n=10):
     players = []
     cur = str(_season_year())
     ids = list(seen.keys())
-    with ThreadPoolExecutor(10) as ex:
+    with ThreadPoolExecutor(4) as ex:
         logs = list(ex.map(lambda pid: player_log(int(pid), n), ids))
     for pid, gl in zip(ids, logs):
         meta = ros.get(pid, {})

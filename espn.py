@@ -274,14 +274,14 @@ def team_schedule(team_id, league_id, n=10):
     """Últimos jogos finalizados do time: liga + copas/continentais; se faltar, temporada anterior."""
     comps = [league_id] + [c for c in extras_for(league_id) if c != league_id]
     events = {}
-    with ThreadPoolExecutor(6) as ex:
+    with ThreadPoolExecutor(4) as ex:
         for lst in ex.map(lambda lg: _sched(team_id, lg), comps):
             for r in lst:
                 events[r["id"]] = r
     fin = [r for r in events.values() if r["status"] == "FT" and r["home_goals"] is not None]
     if len(fin) < n:  # início de temporada: completa com a anterior
         prev = _season_year(league_id) - 1
-        with ThreadPoolExecutor(6) as ex:
+        with ThreadPoolExecutor(4) as ex:
             for lst in ex.map(lambda lg: _sched(team_id, lg, prev), comps):
                 for r in lst:
                     if r["id"] not in events and r["status"] == "FT" and r["home_goals"] is not None:
@@ -355,7 +355,7 @@ def team_history(team_id, league_id, n=10):
     sched = team_schedule(team_id, league_id, n)[:n]
     for r in sched:
         upsert_fixture(r)
-    with ThreadPoolExecutor(6) as ex:
+    with ThreadPoolExecutor(4) as ex:
         list(ex.map(lambda r: fetch_summary(r["id"], r["league_id"]), sched))
     ids = [r["id"] for r in sched]
     if not ids:
