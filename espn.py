@@ -374,3 +374,104 @@ def h2h(home_id, away_id, limit=5):
             """SELECT id,date,league_name,home_name,away_name,home_goals,away_goals FROM fixtures
                WHERE status='FT' AND ((home_id=? AND away_id=?) OR (home_id=? AND away_id=?))
                ORDER BY ts DESC LIMIT ?""", (home_id, away_id, away_id, home_id, limit)).fetchall()]
+
+
+# ------------------------------------------------------ confronto direto (ESPN)
+H2H_MAX = 10
+
+
+def h2h_espn(fid, league_id, home_id, away_id):
+    """Últimos confrontos diretos (ESPN 'seasonseries') com estatísticas de cada jogo. Cache 12h."""
+    ck = f"h2h3:{fid}"
+    c = cache_get(ck, 12 * 3600)
+    if c is not None:
+        return c
+    out = dict(games=[], summary=None)
+    try:
+        data = get(f"{league_id}/summary", event=fid)
+        series = [x for x in data.get("seasonseries", []) if x.get("events")]
+        evs = series[0]["events"] if series else []
+    except Exception:
+        evs = []
+    hid, aid = str(home_id), str(away_id)
+    found = {}
+    for e in evs:
+        if (e.get("statusType") or {}).get("state") != "post":
+            continue
+        try:
+            comp = {x["homeAway"]: x for x in e["competitors"]}
+            th, ta = comp["home"]["team"], comp["away"]["team"]
+            gh, ga = int(comp["home"].get("score") or 0), int(comp["away"].get("score") or 0)
+        except (KeyError, ValueError, TypeError):
+            continue
+        found[str(e["id"])] = dict(id=str(e["id"]), date=e["date"][:10], competition=e.get("competitionName") or "",
+                 home_id=str(th["id"]), away_id=str(ta["id"]), home_name=th.get("shortDisplayName") or th.get("displayName"),
+                 away_name=ta.get("shortDisplayName") or ta.get("displayName"), home_goals=gh, away_goals=ga,
+                 home_logo=th.get("logo"), away_logo=ta.get("logo"), stats={})
+    # amplia: varre as últimas temporadas (liga + copas) do mandante procurando o adversário
+    comps = [league_id] + [c for c in extras_for(league_id) if c != league_id]
+    cur = _season_year(league_id)
+    jobs = [(lg, yr) for yr in range(cur, cur - 5, -1) for lg in comps]
+    with ThreadPoolExecutor(4) as ex:
+        for lst in ex.map(lambda j: _sched(home_id, j[0], None if j[1] == cur else j[1]), jobs):
+            for r in lst:
+                if r["status"] != "FT" or r["home_goals"] is None or str(r["id"]) in found:
+                    continue
+                if {str(r["home_id"]), str(r["away_id"])} == {hid, aid}:
+                    found[str(r["id"])] = dict(id=str(r["id"]), date=r["date"][:10], competition=r.get("league_name") or "",
+                        home_id=str(r["home_id"]), away_id=str(r["away_id"]), home_name=r["home_name"], away_name=r["away_name"],
+                        home_goals=r["home_goals"], away_goals=r["away_goals"], home_logo=r.get("home_logo"), away_logo=r.get("away_logo"), stats={})
+    ordered = sorted(found.values(), key=lambda g: g["date"], reverse=True)[:H2H_MAX]
+    games = []
+    def _stats(g):
+        try:  # estatísticas do jogo (escanteios, cartões, chutes…)
+            d = get(f"{league_id}/summary", event=g["id"])
+            for t in d.get("boxscore", {}).get("teams", []):
+                st = {}
+                for x in t.get("statistics", []):
+                    n = STAT_MAP.get(x["name"])
+                    if n:
+                        try:
+                            st[n] = float(x["displayValue"])
+                        except ValueError:
+                            st[n] = 0
+                g["stats"][str(t["team"]["id"])] = st
+            for x in d["header"]["competitions"][0]["competitors"]:
+                ls = x.get("linescores") or []
+                if ls:
+                    g["stats"].setdefault(str(x["team"]["id"]), {})["HT Goals"] = float(ls[0].get("displayValue") or 0)
+        except Exception:
+            pass
+        return g
+    with ThreadPoolExecutor(3) as ex:
+        games = list(ex.map(_stats, ordered))
+    if games:
+        def tot(g, k):
+            v = [g["stats"].get(t, {}).get(k) for t in (g["home_id"], g["away_id"])]
+            return None if any(x is None for x in v) else v[0] + v[1]
+        def side(g, tid, k):
+            return g["stats"].get(tid, {}).get(k)
+        n = len(games)
+        hw = sum(1 for g in games if (g["home_goals"] > g["away_goals"]) == (g["home_id"] == hid) and g["home_goals"] != g["away_goals"])
+        dr = sum(1 for g in games if g["home_goals"] == g["away_goals"])
+        goals = [g["home_goals"] + g["away_goals"] for g in games]
+        def avg(xs):
+            xs = [x for x in xs if x is not None]
+            return round(sum(xs) / len(xs), 1) if xs else None
+        def pct(xs):
+            xs = [x for x in xs if x is not None]
+            return round(100 * sum(1 for x in xs if x) / len(xs)) if xs else None
+        gf = lambda g, tid: g["home_goals"] if g["home_id"] == tid else g["away_goals"]
+        out["summary"] = dict(
+            n=n, home_wins=hw, draws=dr, away_wins=n - hw - dr,
+            avg_goals=avg(goals), over15=pct([x > 1.5 for x in goals]), over25=pct([x > 2.5 for x in goals]),
+            btts=pct([g["home_goals"] > 0 and g["away_goals"] > 0 for g in games]),
+            avg_corners=avg([tot(g, "Corner Kicks") for g in games]), over85c=pct([(tot(g, "Corner Kicks") or 0) > 8.5 if tot(g, "Corner Kicks") is not None else None for g in games]),
+            avg_cards=avg([tot(g, "Yellow Cards") for g in games]), over35k=pct([(tot(g, "Yellow Cards") or 0) > 3.5 if tot(g, "Yellow Cards") is not None else None for g in games]),
+            avg_shots=avg([tot(g, "Total Shots") for g in games]),
+            home=dict(gf=avg([gf(g, hid) for g in games]), corners=avg([side(g, hid, "Corner Kicks") for g in games]), cards=avg([side(g, hid, "Yellow Cards") for g in games]), shots=avg([side(g, hid, "Total Shots") for g in games])),
+            away=dict(gf=avg([gf(g, aid) for g in games]), corners=avg([side(g, aid, "Corner Kicks") for g in games]), cards=avg([side(g, aid, "Yellow Cards") for g in games]), shots=avg([side(g, aid, "Total Shots") for g in games])),
+        )
+    out["games"] = games
+    cache_set(ck, out)
+    return out

@@ -46,6 +46,11 @@ def index():
     return FileResponse(os.path.join(STATIC, "index.html"))
 
 
+@app.get("/healthz")
+def healthz():
+    return {"ok": True}
+
+
 @app.get("/api/status")
 def status():
     with E.db() as con:
@@ -74,8 +79,16 @@ def match(fid: int, venue: int = 0):
     return dict(
         fixture={k: f[k] for k in f if k not in ("stats_json", "players_json")}, venue=bool(venue),
         home=H, away=A,
-        h2h=E.h2h(f["home_id"], f["away_id"]), history_n=HISTORY_N, notes=[],
+        h2h=E.h2h(f["home_id"], f["away_id"]), h2h_espn=_h2h(f), history_n=HISTORY_N, notes=[],
     )
+
+
+def _h2h(f):
+    try:
+        return E.h2h_espn(f["id"], f["league_id"], f["home_id"], f["away_id"])
+    except Exception as e:
+        print("h2h:", e)
+        return dict(games=[], summary=None)
 
 
 @app.get("/api/markets")
@@ -587,7 +600,8 @@ import threading  # noqa: E402
 import gc  # noqa: E402
 
 WARM_EVERY = int(os.environ.get("WARM_EVERY", "1200"))  # segundos
-WARM_PAUSE = float(os.environ.get("WARM_PAUSE", "1.5"))  # pausa entre jogos (deixa CPU pra quem clica)
+WARM_DELAY = int(os.environ.get("WARM_DELAY", "45"))  # segundos após ligar
+WARM_PAUSE = float(os.environ.get("WARM_PAUSE", "2"))  # pausa entre jogos (deixa CPU pra quem clica)
 _warm_state = dict(running=False, last=None, done=0, total=0)
 
 
@@ -641,7 +655,7 @@ def _warm_once():
 
 
 def _warm_loop():
-    time.sleep(5)
+    time.sleep(WARM_DELAY)  # deixa o servidor acordar/responder antes de começar a trabalhar
     while True:
         try:
             _warm_once()
