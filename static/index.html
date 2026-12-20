@@ -190,6 +190,13 @@
   body.mobile .ins span{font-size:12px}
   body.mobile .note{font-size:12px;padding:10px}
   body.mobile .empty,body.mobile .loading{padding:30px 10px;font-size:14px}
+
+/* confronto direto */
+.h2hgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.h2hgrid .stat{background:rgba(255,255,255,.04);border:1px solid var(--line,#2a2f3a);border-radius:12px;padding:12px 10px;text-align:center}
+.h2hgrid .stat .v{font-size:1.7em;font-weight:800;color:var(--acc,#4ade80)}
+.h2hgrid .stat .l{font-size:.95em;color:var(--mut);margin-top:2px}
+body.mobile .h2hgrid{grid-template-columns:repeat(2,1fr)}
 </style>
 </head>
 <body>
@@ -473,8 +480,25 @@ function renderMatch(m){
     ${side.games.map(g=>`<tr><td>${g.date.slice(5).split('-').reverse().join('/')}</td><td><span class="res ${g.result}">${g.result}</span></td><td>${g.home?'vs':'@'} ${g.opponent}</td><td class="num">${g.score}</td><td class="num" style="color:var(--mut)">${fmt(g.home?g.ht_gf:g.ht_ga)}-${fmt(g.home?g.ht_ga:g.ht_gf)}</td><td class="num">${fmt(g.corners_for)}<small style="color:var(--mut)">/${fmt(g.corners)}</small></td><td class="num">${fmt(g.cards_for)}<small style="color:var(--mut)">/${fmt(g.cards)}</small></td><td class="num">${fmt(g.shots_for)}</td><td class="num">${fmt(g.sot_for)}</td><td class="num">${fmt(g.fouls_for)}</td></tr>`).join('')}</table>
     <div class="hint">valor do time <small>/ total do jogo</small></div></div>`;
   html+=`<div class="card"><h3>📋 Últimos jogos analisados</h3><div class="two">${gtab(H,f.home_name)}${gtab(A,f.away_name)}</div></div>`;
-  if(m.h2h.length) html+=`<div class="card"><h3>Confrontos diretos salvos</h3>${m.h2h.map(h=>`<div style="padding:4px 0">${h.date.slice(0,10)} · ${h.home_name} <b>${h.home_goals}-${h.away_goals}</b> ${h.away_name}</div>`).join('')}</div>`;
+  html+=h2hCard(m,f);
   return html;
+}
+
+function h2hCard(m,f){
+  const h=m.h2h_espn||{games:[]}, S=h.summary;
+  if(!h.games.length) return `<div class="card"><h3>🤝 Confronto direto</h3><div class="hint">Sem confrontos anteriores encontrados na ESPN.</div></div>`;
+  const hid=String(f.home_id), aid=String(f.away_id);
+  const st=(g,t,k)=>{const v=(g.stats[t]||{})[k]; return v==null?'–':Math.round(v);};
+  const tot=(g,k)=>{const a=(g.stats[g.home_id]||{})[k],b=(g.stats[g.away_id]||{})[k]; return a==null||b==null?'–':Math.round(a+b);};
+  const p=v=>v==null?'–':v+'%'; const n=v=>v==null?'–':v;
+  const box=(l,v,sub)=>`<div class="stat"><div class="v">${v}</div><div class="l">${l}</div>${sub?`<div class="hint">${sub}</div>`:''}</div>`;
+  let x=`<div class="card"><h3>🤝 Confronto direto <small style="color:var(--mut);font-weight:400">· últimos ${S.n} jogos entre eles (ESPN)</small></h3>`;
+  x+=`<div class="h2hgrid" style="margin-bottom:12px">${box(f.home_name+' venceu',S.home_wins)}${box('Empates',S.draws)}${box(f.away_name+' venceu',S.away_wins)}${box('Gols / jogo',n(S.avg_goals),'+1.5: '+p(S.over15)+' · +2.5: '+p(S.over25))}${box('Ambas marcam',p(S.btts))}${box('Escanteios / jogo',n(S.avg_corners),'+8.5: '+p(S.over85c))}${box('Cartões / jogo',n(S.avg_cards),'+3.5: '+p(S.over35k))}${box('Chutes / jogo',n(S.avg_shots))}</div>`;
+  x+=`<div class="two"><div><h4>${f.home_name} nesses jogos</h4><div class="h2hgrid">${box('Gols',n(S.home.gf))}${box('Escanteios',n(S.home.corners))}${box('Cartões',n(S.home.cards))}${box('Chutes',n(S.home.shots))}</div></div><div><h4>${f.away_name} nesses jogos</h4><div class="h2hgrid">${box('Gols',n(S.away.gf))}${box('Escanteios',n(S.away.corners))}${box('Cartões',n(S.away.cards))}${box('Chutes',n(S.away.shots))}</div></div></div>`;
+  x+=`<table style="margin-top:10px"><tr><th>Data</th><th>Competição</th><th>Jogo</th><th class="num">Placar</th><th class="num">1ºT</th><th class="num">Esc</th><th class="num">Cart</th><th class="num">Chutes</th></tr>`;
+  x+=h.games.map(g=>`<tr><td>${g.date.split('-').reverse().join('/')}</td><td style="color:var(--mut)">${g.competition.replace(/^\d{4}-\d{2} /,'')}</td><td><img src="${g.home_logo||''}" style="height:18px;vertical-align:middle"> ${g.home_name} x ${g.away_name} <img src="${g.away_logo||''}" style="height:18px;vertical-align:middle"></td><td class="num"><b>${g.home_goals}-${g.away_goals}</b></td><td class="num" style="color:var(--mut)">${st(g,g.home_id,'HT Goals')}-${st(g,g.away_id,'HT Goals')}</td><td class="num">${st(g,g.home_id,'Corner Kicks')}-${st(g,g.away_id,'Corner Kicks')} <small style="color:var(--mut)">(${tot(g,'Corner Kicks')})</small></td><td class="num">${st(g,g.home_id,'Yellow Cards')}-${st(g,g.away_id,'Yellow Cards')} <small style="color:var(--mut)">(${tot(g,'Yellow Cards')})</small></td><td class="num">${st(g,g.home_id,'Total Shots')}-${st(g,g.away_id,'Total Shots')}</td></tr>`).join('');
+  x+=`</table><div class="hint">mandante-visitante de cada jogo <small>(total entre parênteses)</small></div></div>`;
+  return x;
 }
 
 const TEAM_STATS=[['goals','Gols no jogo'],['gf','Gols do time'],['ga','Gols sofridos'],['corners','Escanteios jogo'],['corners_for','Escanteios time'],['cards','Cartões jogo'],['cards_for','Cartões time'],['shots_for','Chutes time'],['sot_for','Chutes no gol'],['fouls_for','Faltas time'],['ht_goals','Gols 1ºT jogo']];
